@@ -2,10 +2,8 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import subprocess
-import os
 import threading
 from datetime import datetime
-import socket
 
 class WebhookHandler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -29,14 +27,12 @@ class WebhookHandler(BaseHTTPRequestHandler):
             
             print(f"Event: {event_type}")
             print(f"Branch: {payload.get('ref', 'unknown')}")
+            print(f"Commit: {payload.get('after', 'unknown')}")
             
             # Обрабатываем push события
             if event_type == 'push':
                 # Запускаем развертывание в отдельном потоке
-                thread = threading.Thread(
-                    target=self.deploy_app,
-                    args=(payload.get('ref', ''), payload.get('after', ''))
-                )
+                thread = threading.Thread(target=self.run_deployment)
                 thread.start()
                 print("✅ Deployment started in background")
             
@@ -47,21 +43,32 @@ class WebhookHandler(BaseHTTPRequestHandler):
             print(f"❌ Error processing webhook: {e}")
             self.send_error_response()
     
-    def deploy_app(self, branch, commit_hash):
-        """Запускает процесс развертывания"""
+    def run_deployment(self):
+        """Запускает процесс развертывания через Bash-скрипт"""
         try:
-            print(f"🚀 Starting deployment for commit {commit_hash}")
-            result = subprocess.run([
-                'python3', 'deploy.py',
-                branch, commit_hash
-            ], capture_output=True, text=True)
+            print("🚀 Starting deployment with Bash script...")
+            result = subprocess.run(
+                ["bash", "deploy.sh"],
+                capture_output=True,
+                text=True,
+                timeout=60
+            )
             
-            print(f"Deployment output: {result.stdout}")
+            print("📋 Deployment output:")
+            print(result.stdout)
             if result.stderr:
-                print(f"Deployment errors: {result.stderr}")
+                print("⚠️  Deployment errors:")
+                print(result.stderr)
                 
+            if result.returncode == 0:
+                print("✅ Deployment completed successfully!")
+            else:
+                print(f"❌ Deployment failed with code: {result.returncode}")
+                
+        except subprocess.TimeoutExpired:
+            print("❌ Deployment timeout exceeded")
         except Exception as e:
-            print(f"Deployment failed: {e}")
+            print(f"❌ Deployment failed: {e}")
     
     def send_success_response(self):
         self.send_response(200)
@@ -82,17 +89,11 @@ class WebhookHandler(BaseHTTPRequestHandler):
         return
 
 def run_webhook_server():
-    try:
-        server = HTTPServer(('0.0.0.0', 8080), WebhookHandler)
-        print("🌐 GitHub Webhook server running on 0.0.0.0:8080")
-        print("📝 Ready to receive GitHub webhooks...")
-        print("💡 Make sure your GitHub webhook URL is: http://webhook.yakovleva.course.prafdin.ru")
-        server.serve_forever()
-    except OSError as e:
-        print(f"❌ Failed to start webhook server: {e}")
-        print("💡 Port 8080 might be already in use. Try:")
-        print("   - Kill existing process: pkill -f 'python.*webhook'")
-        print("   - Or check: ss -tlnp | grep 8080")
+    server = HTTPServer(('0.0.0.0', 8080), WebhookHandler)
+    print("🌐 GitHub Webhook server running on 0.0.0.0:8080")
+    print("📝 Ready to receive GitHub webhooks...")
+    print("💡 Make sure your GitHub webhook URL is: http://webhook.yakovleva.course.prafdin.ru")
+    server.serve_forever()
 
 if __name__ == '__main__':
     run_webhook_server()
